@@ -1,0 +1,81 @@
+name: Build Prshad APK (debug)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Create Android SDK folder
+        run: |
+          mkdir -p $HOME/android-sdk/cmdline-tools
+          export ANDROID_SDK_ROOT=$HOME/android-sdk
+
+      - name: Download Android command line tools
+        run: |
+          cd $HOME/android-sdk
+          wget -q https://dl.google.com/android/repository/commandlinetools-linux-9477386_latest.zip -O cmdline.zip
+          unzip -q cmdline.zip
+          mkdir -p $HOME/android-sdk/cmdline-tools/latest
+          mv cmdline-tools/* $HOME/android-sdk/cmdline-tools/latest/ || true
+
+      - name: Add sdkmanager to PATH
+        run: |
+          echo "ANDROID_SDK_ROOT=$HOME/android-sdk" >> $GITHUB_ENV
+          echo "$HOME/android-sdk/cmdline-tools/latest/bin" >> $GITHUB_PATH
+
+      - name: Install SDK packages
+        run: |
+          yes | sdkmanager --sdk_root=$HOME/android-sdk "platform-tools" "platforms;android-34" "build-tools;34.0.0"
+      
+      - name: Unzip source archive (if present)
+        run: |
+          if [ -f prshad-source.zip ]; then
+            mkdir prshad-src
+            unzip -q prshad-source.zip -d prshad-src
+            # If zip contains a single folder, move contents up
+            if [ $(ls prshad-src | wc -l) -eq 1 ]; then
+              folder=$(ls prshad-src)
+              mv prshad-src/"$folder"/* prshad-src/
+            fi
+          fi
+
+      - name: Build APK (assembleDebug)
+        run: |
+          set -e
+          if [ -d prshad-src ]; then
+            cd prshad-src
+          elif [ -f build.gradle ] || [ -f settings.gradle.kts ]; then
+            # repo root is project root
+            :
+          else
+            echo "No Android project found. Please upload prshad-source.zip or add project files." && exit 1
+          fi
+          # Make gradlew executable if present
+          if [ -f ./gradlew ]; then
+            chmod +x ./gradlew
+            ./gradlew assembleDebug --no-daemon
+          else
+            # Try to install gradle and run gradle wrapper generation then build
+            sudo apt-get update -y
+            sudo apt-get install -y gradle
+            gradle wrapper || true
+            ./gradlew assembleDebug --no-daemon
+          fi
+
+      - name: Upload debug APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: prshad-apk
+          path: |
+            **/app/build/outputs/apk/debug/*.apk
